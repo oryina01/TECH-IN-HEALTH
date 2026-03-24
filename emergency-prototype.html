@@ -1,0 +1,414 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>3MTT SOS Services</title>
+  
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: { emergency: '#ef4444', accent: '#3b82f6' },
+          animation: {
+            'pulse-fast': 'pulse 1.5s cubic-bezier(0.4, 0, 0.6, 1) infinite',
+            'ping-slow': 'ping 2s cubic-bezier(0, 0, 0.2, 1) infinite',
+            'alert-pulse': 'alertPulse 1.5s ease-in-out infinite'
+          },
+          keyframes: {
+            alertPulse: {
+              '0%, 100%': { backgroundColor: 'rgba(16, 185, 129, 0.1)' },
+              '50%': { backgroundColor: 'rgba(16, 185, 129, 0.3)' }
+            }
+          }
+        }
+      }
+    }
+  </script>
+
+  <script crossorigin src="https://unpkg.com/react@18/umd/react.development.js"></script>
+  <script crossorigin src="https://unpkg.com/react-dom@18/umd/react-dom.development.js"></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+  <style>
+    body { background-color: #0f172a; color: #f8fafc; font-family: system-ui, sans-serif; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+    .heartbeat { animation: heartbeat 1.5s ease-in-out infinite both; }
+    @keyframes heartbeat {
+      from { transform: scale(1); transform-origin: center center; animation-timing-function: ease-out; }
+      10% { transform: scale(0.95); animation-timing-function: ease-in; }
+      17% { transform: scale(1.05); animation-timing-function: ease-out; }
+      33% { transform: scale(0.98); animation-timing-function: ease-in; }
+      45% { transform: scale(1); animation-timing-function: ease-out; }
+    }
+    .toggle-checkbox:checked { right: 0; border-color: #10b981; }
+    .toggle-checkbox:checked + .toggle-label { background-color: #10b981; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col">
+  <div id="root" class="flex-1 flex flex-col h-screen overflow-hidden"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback, useReducer, createContext, useContext, useRef } = React;
+
+    const MOCK_BIO_DATA = {
+      name: "Jane Doe",
+      age: 28,
+      bloodType: "O Negative (O-)",
+      allergies: ["Penicillin", "Latex"],
+      conditions: ["Mild Asthma"],
+      contact: "Mom - +1 (555) 012-3456"
+    };
+
+    const MAKURDI_HOSPITALS = [
+      { id: 1, name: "Federal Medical Centre (FMC)", dist: "1.2 km", time: "3 mins" },
+      { id: 2, name: "BSU Teaching Hospital", dist: "2.5 km", time: "6 mins" },
+      { id: 3, name: "Madonna Hospital", dist: "3.1 km", time: "8 mins" },
+      { id: 4, name: "Bishop Murray Medical Centre", dist: "4.0 km", time: "10 mins" }
+    ];
+
+    const initialState = { 
+      status: 'idle', 
+      location: null, 
+      locationError: null, 
+      reportTags: [], 
+      lowDataMode: false, 
+      currentPhase: 'searching',
+      bioModalOpen: false,
+      notifyContacts: true 
+    };
+
+    const reducer = (state, action) => {
+      switch (action.type) {
+        case 'SET_STATUS': return { ...state, status: action.payload };
+        case 'SET_PHASE': return { ...state, currentPhase: action.payload };
+        case 'SET_LOCATION': return { ...state, location: action.payload, locationError: null };
+        case 'SET_LOCATION_ERROR': return { ...state, locationError: action.payload };
+        case 'TOGGLE_TAG': return { ...state, reportTags: state.reportTags.includes(action.payload) ? state.reportTags.filter(t => t !== action.payload) : [...state.reportTags, action.payload] };
+        case 'TOGGLE_LOW_DATA_MODE': return { ...state, lowDataMode: !state.lowDataMode };
+        case 'TOGGLE_BIO_MODAL': return { ...state, bioModalOpen: !state.bioModalOpen };
+        case 'TOGGLE_NOTIFY_CONTACTS': return { ...state, notifyContacts: !state.notifyContacts };
+        case 'RESET': return { ...initialState, lowDataMode: state.lowDataMode };
+        default: return state;
+      }
+    };
+    const EmergencyContext = createContext();
+    const useEmergency = () => useContext(EmergencyContext);
+
+    const useGeolocation = () => {
+      const { dispatch } = useEmergency();
+      const [isFetching, setIsFetching] = useState(false);
+      const fetchLocation = useCallback(() => {
+        setIsFetching(true);
+        // Force mock coordinates for Makurdi, Benue State
+        setTimeout(() => {
+          dispatch({ type: 'SET_LOCATION', payload: { lat: 7.7322, lng: 8.5391 }}); 
+          setIsFetching(false);
+        }, 1500);
+      }, [dispatch]);
+      return { fetchLocation, isFetching };
+    };
+
+    const Button = ({ children, variant='primary', className='', ...props }) => {
+      const base = "inline-flex items-center justify-center rounded-2xl font-semibold transition-colors focus:outline-none disabled:opacity-50 select-none p-4 w-full";
+      const variants = {
+        primary: "bg-accent text-white hover:bg-blue-600 shadow-sm",
+        secondary: "bg-slate-800 text-white border border-slate-700",
+        danger: "bg-emergency text-white hover:bg-red-600 shadow-md",
+        outline: "border-2 border-slate-700 hover:bg-slate-800 text-slate-300"
+      };
+      return <button className={`${base} ${variants[variant]} ${className}`} {...props}>{children}</button>;
+    };
+
+    const TopBar = () => {
+      const { state, dispatch } = useEmergency();
+      return (
+        <div className="flex justify-between items-center p-5 border-b border-slate-800 bg-slate-900/50 z-20 relative">
+          <div className="flex gap-2 items-center">
+            <span className="font-extrabold text-2xl tracking-tighter italic text-white flex gap-2 items-center">
+              <span className="text-sm rounded bg-emergency px-1 text-white">3MTT</span> 
+              SOS Services
+            </span>
+          </div>
+          <div className="flex items-center gap-3">
+            <button onClick={() => dispatch({type: 'TOGGLE_BIO_MODAL'})} className="px-3 py-2 rounded-full text-xs font-bold transition-all shadow-md bg-slate-800 text-accent border border-slate-700 hover:bg-slate-700 flex items-center gap-2">
+              <span className="text-base leading-none">👤</span> Medical ID
+            </button>
+            {state.status === 'idle' && (
+              <button onClick={() => dispatch({type: 'TOGGLE_LOW_DATA_MODE'})} className={`px-4 py-2 rounded-full text-xs font-bold transition-all shadow-md hidden sm:block ${state.lowDataMode ? 'bg-amber-500/20 text-amber-500 border border-amber-500/30' : 'bg-slate-800 text-slate-400 border border-slate-700'}`}>
+                 {state.lowDataMode ? 'LOW DATA: ON' : 'DATA: AUTO'}
+              </button>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    const BioModal = () => {
+      const { state, dispatch } = useEmergency();
+      if (!state.bioModalOpen) return null;
+
+      return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/90 backdrop-blur-sm">
+          <div className="bg-slate-800 border border-slate-700 rounded-3xl p-6 w-full max-w-sm shadow-2xl">
+            <div className="flex justify-between items-center mb-6">
+              <h2 className="text-xl font-bold flex items-center gap-2">
+                <span className="text-2xl">🏥</span> 3MTT Bio Data
+              </h2>
+              <button className="text-slate-400 p-2 text-2xl leading-none" onClick={() => dispatch({type:'TOGGLE_BIO_MODAL'})}>&times;</button>
+            </div>
+            
+            <div className="space-y-4">
+              <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
+                <div className="text-xs text-slate-400 uppercase tracking-widest font-semibold mb-1">Full Name</div>
+                <div className="text-lg font-medium">{MOCK_BIO_DATA.name}, {MOCK_BIO_DATA.age}</div>
+              </div>
+              <div className="flex gap-4">
+                <div className="bg-slate-900/50 p-4 rounded-xl border border-rose-900/30 w-1/2">
+                  <div className="text-xs text-rose-400 uppercase tracking-widest font-semibold mb-1">Blood Type</div>
+                  <div className="text-lg font-bold text-rose-100">{MOCK_BIO_DATA.bloodType}</div>
+                </div>
+                <div className="bg-slate-900/50 p-4 rounded-xl border border-amber-900/30 w-1/2">
+                  <div className="text-xs text-amber-400 uppercase tracking-widest font-semibold mb-1">Allergies</div>
+                  <div className="text-sm font-medium text-amber-100">{MOCK_BIO_DATA.allergies.join(', ')}</div>
+                </div>
+              </div>
+              <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
+                <div className="text-xs text-slate-400 uppercase tracking-widest font-semibold mb-1">Conditions</div>
+                <div className="text-sm">{MOCK_BIO_DATA.conditions.join(', ')}</div>
+              </div>
+              <div className="bg-slate-900/50 p-4 rounded-xl border border-slate-700/50">
+                <div className="text-xs text-slate-400 uppercase tracking-widest font-semibold mb-1">Emergency Contact</div>
+                <div className="text-sm text-accent font-medium">{MOCK_BIO_DATA.contact}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const TriggerButton = () => {
+      const { dispatch } = useEmergency();
+      return (
+        <div className="flex flex-col items-center justify-center w-full mt-12 pb-6">
+          <div className="relative flex items-center justify-center w-64 h-64 heartbeat">
+            <div className="absolute w-full h-full bg-emergency/10 rounded-full animate-ping-slow"></div>
+            <div className="absolute w-5/6 h-5/6 bg-emergency/20 rounded-full animate-pulse"></div>
+            <button 
+              onClick={() => {
+                if(navigator.vibrate) navigator.vibrate([100, 50, 100]);
+                dispatch({ type: 'SET_STATUS', payload: 'active' })
+              }}
+              className="relative z-10 w-48 h-48 bg-emergency rounded-full text-white font-bold text-4xl shadow-2xl flex flex-col items-center justify-center border-4 border-emergency/50 active:scale-95 transition-transform"
+            >
+              <span className="text-5xl mb-1" style={{lineHeight: 1}}>🚨</span>
+              <span className="text-xl mt-1 tracking-widest leading-none">3MTT SOS</span>
+              <span className="text-xs font-normal opacity-70">SERVICES</span>
+            </button>
+          </div>
+          <div className="mt-8 text-center text-slate-400">
+             <span className="block text-xs uppercase tracking-widest text-slate-500 font-bold mb-1">Location Detected</span>
+             <span className="bg-slate-800 text-slate-300 px-3 py-1 rounded border border-slate-700 text-sm">Makurdi, Benue State</span>
+          </div>
+        </div>
+      );
+    };
+
+    const OptionalContext = () => {
+      const { state, dispatch } = useEmergency();
+      const tags = ['Chest Pain', 'Accident', 'Bleeding', 'Breathing Difficulty', 'Other'];
+      
+      return (
+        <div className="mt-4 max-w-sm mx-auto w-full px-4 border-t border-slate-800 pt-8 pb-10">
+          <div className="bg-slate-800/80 p-5 rounded-3xl border border-slate-700 shadow-xl mb-4">
+            
+            <div className="flex items-center justify-between mb-6 pb-6 border-b border-slate-700 bg-slate-800 p-4 rounded-xl">
+              <div className="flex flex-col">
+                <span className="text-sm font-bold text-white mb-0.5">Notify Contact When Help Dispatched</span>
+                <span className="text-xs text-slate-400">{MOCK_BIO_DATA.contact}</span>
+              </div>
+              <div className="relative inline-block w-12 align-middle ml-2 select-none">
+                <input type="checkbox" name="toggle" id="toggle" checked={state.notifyContacts} onChange={() => dispatch({type: 'TOGGLE_NOTIFY_CONTACTS'})} className="toggle-checkbox absolute block w-6 h-6 rounded-full bg-white border-4 appearance-none cursor-pointer transition-all duration-300 z-10 border-slate-500"/>
+                <label htmlFor="toggle" className={`toggle-label block overflow-hidden h-6 rounded-full cursor-pointer transition-all duration-300 ${state.notifyContacts ? 'bg-emerald-500' : 'bg-slate-500'}`}></label>
+              </div>
+            </div>
+
+            <h3 className="text-xs font-bold text-slate-400 uppercase tracking-widest mb-4">Quick Symptoms</h3>
+            
+            {state.lowDataMode ? (
+              <div className="text-center text-amber-500 font-semibold p-4 text-sm mt-4 bg-amber-500/10 rounded-xl border border-amber-500/20">Rich media & tags disabled</div>
+            ) : (
+              <div className="grid grid-cols-2 gap-2">
+                {tags.map(tag => {
+                  const isSelected = state.reportTags.includes(tag);
+                  return (
+                    <button key={tag} onClick={() => dispatch({type: 'TOGGLE_TAG', payload: tag})}
+                      className={`p-3 rounded-xl text-sm font-medium transition-all text-left ${isSelected ? 'bg-accent text-white border-2 border-accent' : 'bg-slate-900 border-2 border-slate-800 text-slate-300'}`}>
+                      {tag}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    const MapPreview = ({ location, isFetching, phase }) => {
+      if (isFetching || !location) return <div className="w-full h-full bg-slate-800 animate-pulse rounded-xl border border-slate-700 flex items-center justify-center text-xs text-slate-500 uppercase tracking-widest font-bold">Acquiring satelite lock...</div>;
+      
+      const isAccepted = phase === 'accepted' || phase === 'en_route';
+
+      return (
+        <div className="w-full flex justify-between gap-4 h-full relative z-0">
+          <div className="w-1/3 bg-slate-900 relative rounded-xl overflow-hidden border border-slate-700 h-full">
+            <div className="absolute inset-0 opacity-20" style={{ backgroundImage: 'radial-gradient(#94a3b8 2px, transparent 2px)', backgroundSize: '20px 20px' }}></div>
+            <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2">
+              <span className="animate-ping absolute inline-flex h-8 w-8 rounded-full bg-accent opacity-50"></span>
+              <span className="relative inline-flex rounded-full h-4 w-4 bg-accent border-[3px] border-white shadow-xl mt-[8px] ml-[8px]"></span>
+            </div>
+            {isAccepted && (
+              <div className="absolute top-1/4 left-3/4 drop-shadow-md"><span className="text-2xl animate-bounce">🚑</span></div>
+            )}
+          </div>
+
+          <div className="w-2/3 flex flex-col gap-2 overflow-y-auto pr-1">
+            <span className="text-[10px] text-slate-400 uppercase tracking-widest font-bold mb-1">Closest Hospitals (Makurdi)</span>
+            {MAKURDI_HOSPITALS.map((h, i) => (
+              <div key={h.id} className={`p-2 rounded-lg border ${i === 0 && isAccepted ? 'bg-emerald-900/40 border-emerald-500/50' : 'bg-slate-800/80 border-slate-700'} flex items-center justify-between`}>
+                <div className="flex flex-col">
+                  <span className={`text-xs font-bold leading-tight ${i === 0 && isAccepted ? 'text-emerald-400' : 'text-slate-200'}`}>{h.name}</span>
+                  <span className="text-[10px] text-slate-400">{h.dist} away</span>
+                </div>
+                {i === 0 && isAccepted && <span className="text-[10px] bg-emerald-500 text-white px-2 py-1 rounded font-bold">DISPATCHED</span>}
+                {!(i === 0 && isAccepted) && <span className="text-[10px] text-accent font-bold">{h.time}</span>}
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    const ActivationFlow = () => {
+      const { state, dispatch } = useEmergency();
+      const { fetchLocation, isFetching } = useGeolocation();
+      
+      const audioContextRef = useRef(null);
+
+      const playAlertSound = () => {
+        try {
+          if (!audioContextRef.current) { audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)(); }
+          const ctx = audioContextRef.current;
+          if (ctx.state === 'suspended') ctx.resume();
+          const osc = ctx.createOscillator();
+          const gainNode = ctx.createGain();
+          osc.type = 'sine'; osc.frequency.setValueAtTime(880, ctx.currentTime);  osc.frequency.exponentialRampToValueAtTime(440, ctx.currentTime + 0.3); 
+          gainNode.gain.setValueAtTime(0, ctx.currentTime); gainNode.gain.linearRampToValueAtTime(1, ctx.currentTime + 0.05); gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.8);
+          osc.connect(gainNode); gainNode.connect(ctx.destination);
+          osc.start(ctx.currentTime); osc.stop(ctx.currentTime + 1);
+        } catch (err) { }
+      };
+
+      useEffect(() => {
+        fetchLocation();
+        
+        const t1 = setTimeout(() => dispatch({type: 'SET_PHASE', payload: 'contacted'}), 3000);
+        const t2 = setTimeout(() => dispatch({type: 'SET_PHASE', payload: 'accepted'}), 6000);
+        
+        let alertsInterval;
+        const t3 = setTimeout(() => {
+          dispatch({type: 'SET_PHASE', payload: 'en_route'});
+          playAlertSound();
+          if(navigator.vibrate) navigator.vibrate([200, 100, 200]);
+          
+          alertsInterval = setInterval(() => {
+            playAlertSound();
+            if(navigator.vibrate) navigator.vibrate(200);
+          }, 3000);
+        }, 9000);
+        
+        return () => { clearTimeout(t1); clearTimeout(t2); clearTimeout(t3); if(alertsInterval) clearInterval(alertsInterval); };
+      }, []);
+
+      const p = state.currentPhase;
+      const isEnRoute = p === 'en_route';
+      
+      const progressBg = p ==='searching' ? 'bg-amber-900/40 border-amber-500/30 text-amber-500' 
+                       : p === 'contacted' ? 'bg-accent/20 border-accent/30 text-accent' 
+                       : p === 'accepted' ? 'bg-emerald-900/40 border-emerald-500/50 text-emerald-400'
+                       : 'bg-emerald-600 border-emerald-400 text-white shadow-[0_0_40px_rgba(16,185,129,0.4)] animate-alert-pulse';
+
+      return (
+        <div className={`flex flex-col w-full h-full pb-10 ${isEnRoute ? 'bg-emerald-900/20' : ''} transition-colors duration-1000`}>
+          <div className="max-w-sm mx-auto w-full p-4 pt-8">
+            <div className="flex items-center gap-3 mb-6">
+               {!isEnRoute && <span className="relative flex h-5 w-5"><span className="animate-ping absolute h-full w-full rounded-full bg-emergency opacity-75"></span><span className="relative rounded-full h-5 w-5 bg-emergency"></span></span>}
+               {isEnRoute && <span className="text-3xl">🚑</span>}
+               <h2 className={`text-2xl font-bold ${isEnRoute ? 'text-emerald-400' : 'text-emergency'}`}>
+                 {isEnRoute ? '3MTT Dispatch Active' : 'Emergency Active'}
+               </h2>
+            </div>
+  
+            <div className="bg-slate-800/80 rounded-3xl p-4 border border-slate-700 mb-6 shadow-2xl">
+               <div className="flex flex-col gap-2">                 
+                 <div className="flex items-center justify-between mb-2">
+                   <div className="font-semibold">{isFetching ? 'Locating you...' : state.locationError ? state.locationError : 'Makurdi, Benue'}</div>
+                   {!isFetching && state.location && <div className="text-[10px] bg-slate-700 text-slate-300 px-2 py-1 rounded font-mono">{state.location.lat.toFixed(4)}, {state.location.lng.toFixed(4)}</div>}
+                 </div>
+                 <div className="h-44"><MapPreview location={state.location} isFetching={isFetching} phase={p}/></div>
+               </div>
+            </div>
+            
+            <div className={`p-6 rounded-3xl border shadow-xl transition-all duration-700 flex flex-col gap-1 items-center justify-center min-h-32 text-center text-lg pb-8 ${progressBg}`}>
+               {p === 'searching' && <strong>Pinging 3MTT Makurdi network...</strong>}
+               {p === 'contacted' && <strong>Federal Medical Centre contacted...</strong>}
+               {p === 'accepted' && <strong>FMC Accepted Request</strong>}
+               {p === 'en_route' && (
+                 <div className="flex flex-col items-center">
+                   <strong className="text-2xl tracking-tight mb-2 uppercase text-white">FMC Ambulance Arriving.</strong>
+                   <span className="font-bold text-emerald-100 bg-emerald-800/80 px-4 py-2 rounded-xl text-lg border border-emerald-500/50 shadow-md">
+                     ETA: ~3 mins
+                   </span>
+                 </div>
+               )}
+            </div>
+
+            {isEnRoute && state.notifyContacts && (
+              <div className="bg-blue-900/60 border border-blue-500/50 rounded-2xl p-4 mt-6 flex items-center gap-3 shadow-lg fade-in animate-pulse-fast">
+                <span className="text-2xl">📱</span>
+                <div className="flex flex-col">
+                  <span className="text-blue-200 text-sm font-bold">Emergency Contact Notified</span>
+                  <span className="text-blue-100/70 text-xs">An SMS was dispatched to {MOCK_BIO_DATA.contact.split('-')[0].trim()} with your live Makurdi location.</span>
+                </div>
+              </div>
+            )}
+  
+            <Button variant="outline" className="mt-6 py-5 border-slate-700 hover:bg-slate-800 focus:ring-slate-500 bg-slate-900 shadow-xl" onClick={() => dispatch({type: 'RESET'})}>
+              Cancel Emergency
+            </Button>
+          </div>
+        </div>
+      );
+    };
+
+    const App = () => {
+      const [state, dispatch] = useReducer(reducer, initialState);
+      
+      return (
+        <EmergencyContext.Provider value={{ state, dispatch }}>
+          <TopBar />
+          <div className="flex-1 overflow-y-auto w-full mx-auto relative">
+            {state.status === 'idle' ? <><TriggerButton /><OptionalContext /></> : <ActivationFlow />}
+          </div>
+          <BioModal />
+        </EmergencyContext.Provider>
+      );
+    };
+
+    const root = ReactDOM.createRoot(document.getElementById('root'));
+    root.render(<App />);
+  </script>
+</body>
+</html>
